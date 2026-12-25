@@ -1,0 +1,2019 @@
+<!DOCTYPE html>
+<html lang="th"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>แบบทดสอบ พ.ร.บ.ว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Sarabun & Prompt -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&amp;family=Sarabun:wght@300;400;500;600;700&amp;display=swap" rel="stylesheet">
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Sarabun', 'sans-serif'],
+                        heading: ['Prompt', 'sans-serif'],
+                    },
+                    colors: {
+                        navy: {
+                            800: '#1e3a5f',
+                            900: '#0f2540',
+                            950: '#081628',
+                        },
+                        gold: {
+                            400: '#f1c453',
+                            500: '#d4af37',
+                            600: '#b59226',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        body {
+            font-family: 'Sarabun', sans-serif;
+            background: linear-gradient(135deg, #f0f4f8 0%, #e2e8f0 100%);
+            min-height: 100vh;
+        }
+        h1, h2, h3, h4, .font-heading {
+            font-family: 'Prompt', sans-serif;
+        }
+        /* Certificate Styling */
+        .certificate-border {
+            border: 12px solid #0f2540;
+            position: relative;
+            background: #fffdf9;
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.15), 0 10px 10px -5px rgba(0, 0, 0, 0.08);
+        }
+        .certificate-inner {
+            border: 3px solid #d4af37;
+            margin: 8px;
+            padding: 2rem;
+            position: relative;
+            background-image: radial-gradient(rgba(212, 175, 55, 0.06) 1px, transparent 1px);
+            background-size: 20px 20px;
+        }
+        .corner-ornament {
+            position: absolute;
+            width: 32px;
+            height: 32px;
+            border-color: #d4af37;
+        }
+        /* Print Styles - Only print Certificate Landscape */
+        @media print {
+            @page {
+                size: A4 landscape;
+                margin: 0;
+            }
+            body * {
+                visibility: hidden;
+            }
+            #certificate-print-area, #certificate-print-area * {
+                visibility: visible;
+            }
+            #certificate-print-area {
+                position: fixed;
+                left: 0;
+                top: 0;
+                width: 100vw;
+                height: 100vh;
+                display: flex !important;
+                align-items: center;
+                justify-content: center;
+                background: white !important;
+                padding: 15px !important;
+                margin: 0 !important;
+            }
+            .certificate-border {
+                width: 100%;
+                height: 100%;
+                box-shadow: none !important;
+                display: flex;
+                flex-direction: column;
+                justify-content: center;
+            }
+            .no-print {
+                display: none !important;
+            }
+        }
+    </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Sarabun, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-2{bottom:0.5rem}.bottom-5{bottom:1.25rem}.left-2{left:0.5rem}.right-2{right:0.5rem}.right-5{right:1.25rem}.top-0{top:0px}.top-2{top:0.5rem}.z-10{z-index:10}.z-40{z-index:40}.z-50{z-index:50}.mx-1{margin-left:0.25rem;margin-right:0.25rem}.mx-auto{margin-left:auto;margin-right:auto}.my-5{margin-top:1.25rem;margin-bottom:1.25rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.mb-8{margin-bottom:2rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-3{margin-top:0.75rem}.mt-4{margin-top:1rem}.mt-5{margin-top:1.25rem}.mt-6{margin-top:1.5rem}.mt-8{margin-top:2rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-12{height:3rem}.h-14{height:3.5rem}.h-16{height:4rem}.h-2\.5{height:0.625rem}.h-9{height:2.25rem}.max-h-60{max-height:15rem}.max-h-\[90vh\]{max-height:90vh}.w-10{width:2.5rem}.w-12{width:3rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-9{width:2.25rem}.w-full{width:100%}.w-px{width:1px}.max-w-2xl{max-width:42rem}.max-w-3xl{max-width:48rem}.max-w-4xl{max-width:56rem}.max-w-5xl{max-width:64rem}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.max-w-xs{max-width:20rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.flex-grow{flex-grow:1}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.list-inside{list-style-position:inside}.list-decimal{list-style-type:decimal}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-5{grid-template-columns:repeat(5, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.space-x-2 > :not([hidden]) ~ :not([hidden]){--tw-space-x-reverse:0;margin-right:calc(0.5rem * var(--tw-space-x-reverse));margin-left:calc(0.5rem * calc(1 - var(--tw-space-x-reverse)))}.space-x-3 > :not([hidden]) ~ :not([hidden]){--tw-space-x-reverse:0;margin-right:calc(0.75rem * var(--tw-space-x-reverse));margin-left:calc(0.75rem * calc(1 - var(--tw-space-x-reverse)))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-200 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(226 232 240 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-b-4{border-bottom-width:4px}.border-l-4{border-left-width:4px}.border-r-4{border-right-width:4px}.border-t{border-top-width:1px}.border-t-4{border-top-width:4px}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-gold-500{--tw-border-opacity:1;border-color:rgb(212 175 55 / var(--tw-border-opacity, 1))}.border-gold-500\/30{border-color:rgb(212 175 55 / 0.3)}.border-gold-500\/40{border-color:rgb(212 175 55 / 0.4)}.border-gold-500\/60{border-color:rgb(212 175 55 / 0.6)}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-gold-500{--tw-bg-opacity:1;background-color:rgb(212 175 55 / var(--tw-bg-opacity, 1))}.bg-gold-500\/20{background-color:rgb(212 175 55 / 0.2)}.bg-navy-800{--tw-bg-opacity:1;background-color:rgb(30 58 95 / var(--tw-bg-opacity, 1))}.bg-navy-900{--tw-bg-opacity:1;background-color:rgb(15 37 64 / var(--tw-bg-opacity, 1))}.bg-navy-900\/10{background-color:rgb(15 37 64 / 0.1)}.bg-red-50{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.bg-rose-600{--tw-bg-opacity:1;background-color:rgb(225 29 72 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-200{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-slate-900\/60{background-color:rgb(15 23 42 / 0.6)}.bg-slate-900\/70{background-color:rgb(15 23 42 / 0.7)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-navy-900{--tw-gradient-from:#0f2540 var(--tw-gradient-from-position);--tw-gradient-to:rgb(15 37 64 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-gold-500{--tw-gradient-to:#d4af37 var(--tw-gradient-to-position)}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.pr-1{padding-right:0.25rem}.pt-1{padding-top:0.25rem}.pt-4{padding-top:1rem}.pt-6{padding-top:1.5rem}.text-left{text-align:left}.text-center{text-align:center}.font-heading{font-family:Prompt, sans-serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.tracking-\[0\.2em\]{letter-spacing:0.2em}.tracking-wider{letter-spacing:0.05em}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-600{--tw-text-opacity:1;color:rgb(5 150 105 / var(--tw-text-opacity, 1))}.text-gold-400{--tw-text-opacity:1;color:rgb(241 196 83 / var(--tw-text-opacity, 1))}.text-gold-400\/90{color:rgb(241 196 83 / 0.9)}.text-gold-500{--tw-text-opacity:1;color:rgb(212 175 55 / var(--tw-text-opacity, 1))}.text-gold-600{--tw-text-opacity:1;color:rgb(181 146 38 / var(--tw-text-opacity, 1))}.text-navy-800{--tw-text-opacity:1;color:rgb(30 58 95 / var(--tw-text-opacity, 1))}.text-navy-900{--tw-text-opacity:1;color:rgb(15 37 64 / var(--tw-text-opacity, 1))}.text-navy-950{--tw-text-opacity:1;color:rgb(8 22 40 / var(--tw-text-opacity, 1))}.text-red-500{--tw-text-opacity:1;color:rgb(239 68 68 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-rose-400{--tw-text-opacity:1;color:rgb(251 113 133 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-10{opacity:0.1}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.hover\:-translate-y-0\.5:hover{--tw-translate-y:-0.125rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.hover\:bg-emerald-700:hover{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.hover\:bg-gold-400:hover{--tw-bg-opacity:1;background-color:rgb(241 196 83 / var(--tw-bg-opacity, 1))}.hover\:bg-navy-800:hover{--tw-bg-opacity:1;background-color:rgb(30 58 95 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-700:hover{--tw-bg-opacity:1;background-color:rgb(190 18 60 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:shadow-xl:hover{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.focus\:border-navy-800:focus{--tw-border-opacity:1;border-color:rgb(30 58 95 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-navy-800:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(30 58 95 / var(--tw-ring-opacity, 1))}.disabled\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\:opacity-40:disabled{opacity:0.4}@media (min-width: 640px){.sm\:block{display:block}.sm\:inline{display:inline}.sm\:grid-cols-10{grid-template-columns:repeat(10, minmax(0, 1fr))}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:gap-10{gap:2.5rem}.sm\:p-10{padding:2.5rem}.sm\:p-5{padding:1.25rem}.sm\:p-8{padding:2rem}.sm\:px-10{padding-left:2.5rem;padding-right:2.5rem}.sm\:py-8{padding-top:2rem;padding-bottom:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-4xl{font-size:2.25rem;line-height:2.5rem}.sm\:text-5xl{font-size:3rem;line-height:1}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}</style><style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:Sarabun, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.absolute{position:absolute}.relative{position:relative}.sticky{position:sticky}.inset-0{inset:0px}.bottom-2{bottom:0.5rem}.bottom-5{bottom:1.25rem}.left-2{left:0.5rem}.right-2{right:0.5rem}.right-5{right:1.25rem}.top-0{top:0px}.top-2{top:0.5rem}.z-10{z-index:10}.z-40{z-index:40}.z-50{z-index:50}.mx-1{margin-left:0.25rem;margin-right:0.25rem}.mx-auto{margin-left:auto;margin-right:auto}.my-5{margin-top:1.25rem;margin-bottom:1.25rem}.mb-1{margin-bottom:0.25rem}.mb-1\.5{margin-bottom:0.375rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-6{margin-bottom:1.5rem}.mb-8{margin-bottom:2rem}.mr-1{margin-right:0.25rem}.mt-0\.5{margin-top:0.125rem}.mt-1{margin-top:0.25rem}.mt-2{margin-top:0.5rem}.mt-3{margin-top:0.75rem}.mt-4{margin-top:1rem}.mt-5{margin-top:1.25rem}.mt-6{margin-top:1.5rem}.mt-8{margin-top:2rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.inline-flex{display:inline-flex}.grid{display:grid}.hidden{display:none}.h-10{height:2.5rem}.h-12{height:3rem}.h-14{height:3.5rem}.h-16{height:4rem}.h-2\.5{height:0.625rem}.h-9{height:2.25rem}.max-h-60{max-height:15rem}.max-h-\[90vh\]{max-height:90vh}.w-10{width:2.5rem}.w-12{width:3rem}.w-14{width:3.5rem}.w-16{width:4rem}.w-9{width:2.25rem}.w-full{width:100%}.w-px{width:1px}.max-w-2xl{max-width:42rem}.max-w-3xl{max-width:48rem}.max-w-4xl{max-width:56rem}.max-w-5xl{max-width:64rem}.max-w-lg{max-width:32rem}.max-w-md{max-width:28rem}.max-w-sm{max-width:24rem}.max-w-xl{max-width:36rem}.max-w-xs{max-width:20rem}.flex-1{flex:1 1 0%}.shrink-0{flex-shrink:0}.flex-grow{flex-grow:1}.transform{transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.list-inside{list-style-position:inside}.list-decimal{list-style-type:decimal}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.grid-cols-5{grid-template-columns:repeat(5, minmax(0, 1fr))}.flex-col{flex-direction:column}.flex-wrap{flex-wrap:wrap}.items-start{align-items:flex-start}.items-center{align-items:center}.justify-center{justify-content:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.gap-6{gap:1.5rem}.space-x-2 > :not([hidden]) ~ :not([hidden]){--tw-space-x-reverse:0;margin-right:calc(0.5rem * var(--tw-space-x-reverse));margin-left:calc(0.5rem * calc(1 - var(--tw-space-x-reverse)))}.space-x-3 > :not([hidden]) ~ :not([hidden]){--tw-space-x-reverse:0;margin-right:calc(0.75rem * var(--tw-space-x-reverse));margin-left:calc(0.75rem * calc(1 - var(--tw-space-x-reverse)))}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.space-y-5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.25rem * var(--tw-space-y-reverse))}.space-y-6 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1.5rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-slate-200 > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(226 232 240 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.overflow-y-auto{overflow-y:auto}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-b-2{border-bottom-width:2px}.border-b-4{border-bottom-width:4px}.border-l-4{border-left-width:4px}.border-r-4{border-right-width:4px}.border-t{border-top-width:1px}.border-t-4{border-top-width:4px}.border-amber-200{--tw-border-opacity:1;border-color:rgb(253 230 138 / var(--tw-border-opacity, 1))}.border-gold-500{--tw-border-opacity:1;border-color:rgb(212 175 55 / var(--tw-border-opacity, 1))}.border-gold-500\/30{border-color:rgb(212 175 55 / 0.3)}.border-gold-500\/40{border-color:rgb(212 175 55 / 0.4)}.border-gold-500\/60{border-color:rgb(212 175 55 / 0.6)}.border-red-200{--tw-border-opacity:1;border-color:rgb(254 202 202 / var(--tw-border-opacity, 1))}.border-slate-200{--tw-border-opacity:1;border-color:rgb(226 232 240 / var(--tw-border-opacity, 1))}.border-slate-300{--tw-border-opacity:1;border-color:rgb(203 213 225 / var(--tw-border-opacity, 1))}.bg-amber-100{--tw-bg-opacity:1;background-color:rgb(254 243 199 / var(--tw-bg-opacity, 1))}.bg-amber-50{--tw-bg-opacity:1;background-color:rgb(255 251 235 / var(--tw-bg-opacity, 1))}.bg-emerald-600{--tw-bg-opacity:1;background-color:rgb(5 150 105 / var(--tw-bg-opacity, 1))}.bg-gold-500{--tw-bg-opacity:1;background-color:rgb(212 175 55 / var(--tw-bg-opacity, 1))}.bg-gold-500\/20{background-color:rgb(212 175 55 / 0.2)}.bg-navy-800{--tw-bg-opacity:1;background-color:rgb(30 58 95 / var(--tw-bg-opacity, 1))}.bg-navy-900{--tw-bg-opacity:1;background-color:rgb(15 37 64 / var(--tw-bg-opacity, 1))}.bg-navy-900\/10{background-color:rgb(15 37 64 / 0.1)}.bg-red-50{--tw-bg-opacity:1;background-color:rgb(254 242 242 / var(--tw-bg-opacity, 1))}.bg-rose-600{--tw-bg-opacity:1;background-color:rgb(225 29 72 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-slate-200{--tw-bg-opacity:1;background-color:rgb(226 232 240 / var(--tw-bg-opacity, 1))}.bg-slate-50{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.bg-slate-700{--tw-bg-opacity:1;background-color:rgb(51 65 85 / var(--tw-bg-opacity, 1))}.bg-slate-900\/60{background-color:rgb(15 23 42 / 0.6)}.bg-slate-900\/70{background-color:rgb(15 23 42 / 0.7)}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-navy-900{--tw-gradient-from:#0f2540 var(--tw-gradient-from-position);--tw-gradient-to:rgb(15 37 64 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.to-gold-500{--tw-gradient-to:#d4af37 var(--tw-gradient-to-position)}.p-3{padding:0.75rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.p-8{padding:2rem}.px-1\.5{padding-left:0.375rem;padding-right:0.375rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.px-6{padding-left:1.5rem;padding-right:1.5rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2{padding-top:0.5rem;padding-bottom:0.5rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-3\.5{padding-top:0.875rem;padding-bottom:0.875rem}.py-4{padding-top:1rem;padding-bottom:1rem}.py-6{padding-top:1.5rem;padding-bottom:1.5rem}.py-8{padding-top:2rem;padding-bottom:2rem}.pr-1{padding-right:0.25rem}.pt-1{padding-top:0.25rem}.pt-4{padding-top:1rem}.pt-6{padding-top:1.5rem}.text-left{text-align:left}.text-center{text-align:center}.font-heading{font-family:Prompt, sans-serif}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-4xl{font-size:2.25rem;line-height:2.5rem}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-medium{font-weight:500}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-snug{line-height:1.375}.leading-tight{line-height:1.25}.tracking-\[0\.2em\]{letter-spacing:0.2em}.tracking-wider{letter-spacing:0.05em}.text-amber-600{--tw-text-opacity:1;color:rgb(217 119 6 / var(--tw-text-opacity, 1))}.text-amber-800{--tw-text-opacity:1;color:rgb(146 64 14 / var(--tw-text-opacity, 1))}.text-emerald-400{--tw-text-opacity:1;color:rgb(52 211 153 / var(--tw-text-opacity, 1))}.text-emerald-600{--tw-text-opacity:1;color:rgb(5 150 105 / var(--tw-text-opacity, 1))}.text-gold-400{--tw-text-opacity:1;color:rgb(241 196 83 / var(--tw-text-opacity, 1))}.text-gold-400\/90{color:rgb(241 196 83 / 0.9)}.text-gold-500{--tw-text-opacity:1;color:rgb(212 175 55 / var(--tw-text-opacity, 1))}.text-gold-600{--tw-text-opacity:1;color:rgb(181 146 38 / var(--tw-text-opacity, 1))}.text-navy-800{--tw-text-opacity:1;color:rgb(30 58 95 / var(--tw-text-opacity, 1))}.text-navy-900{--tw-text-opacity:1;color:rgb(15 37 64 / var(--tw-text-opacity, 1))}.text-navy-950{--tw-text-opacity:1;color:rgb(8 22 40 / var(--tw-text-opacity, 1))}.text-red-500{--tw-text-opacity:1;color:rgb(239 68 68 / var(--tw-text-opacity, 1))}.text-red-700{--tw-text-opacity:1;color:rgb(185 28 28 / var(--tw-text-opacity, 1))}.text-rose-400{--tw-text-opacity:1;color:rgb(251 113 133 / var(--tw-text-opacity, 1))}.text-slate-300{--tw-text-opacity:1;color:rgb(203 213 225 / var(--tw-text-opacity, 1))}.text-slate-400{--tw-text-opacity:1;color:rgb(148 163 184 / var(--tw-text-opacity, 1))}.text-slate-500{--tw-text-opacity:1;color:rgb(100 116 139 / var(--tw-text-opacity, 1))}.text-slate-600{--tw-text-opacity:1;color:rgb(71 85 105 / var(--tw-text-opacity, 1))}.text-slate-700{--tw-text-opacity:1;color:rgb(51 65 85 / var(--tw-text-opacity, 1))}.text-slate-800{--tw-text-opacity:1;color:rgb(30 41 59 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-10{opacity:0.1}.shadow-2xl{--tw-shadow:0 25px 50px -12px rgb(0 0 0 / 0.25);--tw-shadow-colored:0 25px 50px -12px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-xl{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur-sm{--tw-backdrop-blur:blur(4px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition{transition-property:color, background-color, border-color, fill, stroke, opacity, box-shadow, transform, filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter, -webkit-text-decoration-color, -webkit-backdrop-filter;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.duration-300{transition-duration:300ms}.hover\:-translate-y-0\.5:hover{--tw-translate-y:-0.125rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.hover\:bg-emerald-700:hover{--tw-bg-opacity:1;background-color:rgb(4 120 87 / var(--tw-bg-opacity, 1))}.hover\:bg-gold-400:hover{--tw-bg-opacity:1;background-color:rgb(241 196 83 / var(--tw-bg-opacity, 1))}.hover\:bg-navy-800:hover{--tw-bg-opacity:1;background-color:rgb(30 58 95 / var(--tw-bg-opacity, 1))}.hover\:bg-rose-700:hover{--tw-bg-opacity:1;background-color:rgb(190 18 60 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-100:hover{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.hover\:bg-slate-50:hover{--tw-bg-opacity:1;background-color:rgb(248 250 252 / var(--tw-bg-opacity, 1))}.hover\:text-white:hover{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.hover\:shadow-xl:hover{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.focus\:border-navy-800:focus{--tw-border-opacity:1;border-color:rgb(30 58 95 / var(--tw-border-opacity, 1))}.focus\:outline-none:focus{outline:2px solid transparent;outline-offset:2px}.focus\:ring-2:focus{--tw-ring-offset-shadow:var(--tw-ring-inset) 0 0 0 var(--tw-ring-offset-width) var(--tw-ring-offset-color);--tw-ring-shadow:var(--tw-ring-inset) 0 0 0 calc(2px + var(--tw-ring-offset-width)) var(--tw-ring-color);box-shadow:var(--tw-ring-offset-shadow), var(--tw-ring-shadow), var(--tw-shadow, 0 0 #0000)}.focus\:ring-navy-800:focus{--tw-ring-opacity:1;--tw-ring-color:rgb(30 58 95 / var(--tw-ring-opacity, 1))}.disabled\:cursor-not-allowed:disabled{cursor:not-allowed}.disabled\:opacity-40:disabled{opacity:0.4}@media (min-width: 640px){.sm\:block{display:block}.sm\:inline{display:inline}.sm\:grid-cols-10{grid-template-columns:repeat(10, minmax(0, 1fr))}.sm\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.sm\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}.sm\:flex-row{flex-direction:row}.sm\:gap-10{gap:2.5rem}.sm\:p-10{padding:2.5rem}.sm\:p-5{padding:1.25rem}.sm\:p-8{padding:2rem}.sm\:px-10{padding-left:2.5rem;padding-right:2.5rem}.sm\:py-8{padding-top:2rem;padding-bottom:2rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-4xl{font-size:2.25rem;line-height:2.5rem}.sm\:text-5xl{font-size:3rem;line-height:1}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}.sm\:text-xl{font-size:1.25rem;line-height:1.75rem}}</style></head>
+<body class="text-slate-800 antialiased flex flex-col">
+
+    <!-- Top Navigation Bar -->
+    <header class="bg-navy-900 text-white shadow-lg sticky top-0 z-40 no-print">
+        <div class="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center space-x-3">
+                <div class="w-10 h-10 rounded-xl bg-gold-500 text-navy-950 flex items-center justify-center font-bold text-xl shadow-md">
+                    <i class="fa-solid fa-scale-balanced"></i>
+                </div>
+                <div>
+                    <h1 class="text-sm sm:text-base font-heading font-semibold leading-tight text-white">แบบทดสอบออนไลน์</h1>
+                    <p class="text-xs text-gold-400">พ.ร.บ. คอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <button onclick="exportQuizHTML()" class="px-3 py-1.5 rounded-lg bg-navy-800 hover:bg-navy-700 border border-gold-500/40 text-gold-400 text-xs sm:text-sm font-medium transition flex items-center gap-1.5 shadow-sm" title="ดาวน์โหลดไฟล์ข้อสอบนี้เพื่อส่งให้นักเรียน">
+                    <i class="fa-solid fa-file-arrow-down"></i>
+                    <span class="hidden sm:inline">ส่งออกไฟล์ (.html)</span>
+                </button>
+                <button onclick="openTeacherModal()" class="px-3 py-1.5 rounded-lg bg-gold-500 hover:bg-gold-400 text-navy-950 text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-sm">
+                    <i class="fa-solid fa-chalkboard-user"></i>
+                    <span>สำหรับครูผู้สอน</span>
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Main Container -->
+    <main class="flex-grow max-w-4xl w-full mx-auto px-4 py-6 sm:py-8">
+
+        <!-- Custom Message Banner (No alert/confirm used) -->
+        <div id="toast-box" class="hidden fixed bottom-5 right-5 z-50 max-w-sm bg-navy-900 text-white px-4 py-3 rounded-xl shadow-2xl border-l-4 border-gold-500 flex items-center gap-3 transition-all">
+            <i id="toast-icon" class="fa-solid fa-circle-info text-gold-400 text-lg"></i>
+            <p id="toast-message" class="text-sm"></p>
+        </div>
+
+        <!-- ================= VIEW 1: WELCOME / REGISTRATION ================= -->
+        <section id="view-welcome" class="bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-200">
+            <div class="bg-navy-900 text-white px-6 py-8 sm:px-10 text-center relative overflow-hidden">
+                <div class="absolute inset-0 opacity-10" style="background-image: radial-gradient(#d4af37 1.5px, transparent 1.5px); background-size: 24px 24px;"></div>
+                <div class="relative z-10">
+                    <span class="inline-block px-3 py-1 rounded-full bg-gold-500/20 text-gold-400 text-xs font-semibold tracking-wider mb-3 border border-gold-500/30">
+                        แบบทดสอบวัดผลสัมฤทธิ์ทางการเรียน • 20 ข้อ
+                    </span>
+                    <h2 class="text-xl sm:text-3xl font-heading font-bold text-white mb-2 leading-snug">
+                        พระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560
+                    </h2>
+                    <p class="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto">
+                        กรุณากรอกข้อมูลให้ครบถ้วนก่อนเริ่มทำแบบทดสอบ ระบบอนุญาตให้ส่งคำตอบได้เพียง <span class="text-gold-400 font-semibold underline">1 ครั้งเท่านั้น</span>
+                    </p>
+                    <p class="text-gold-400/90 text-xs sm:text-sm font-medium mt-3">
+                        <i class="fa-solid fa-chalkboard-user mr-1"></i> ครูผู้สอน: นางสาวกนกพร รักษาเคน
+                    </p>
+                </div>
+            </div>
+
+            <div class="p-6 sm:p-10">
+                <!-- Instructions Grid -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-start gap-3">
+                        <div class="w-9 h-9 rounded-lg bg-navy-900 text-gold-400 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-lock"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-heading font-semibold text-sm text-navy-900">ทำได้ 1 ครั้ง</h3>
+                            <p class="text-xs text-slate-600 mt-0.5">บันทึกสถานะอัตโนมัติในอุปกรณ์ ไม่สามารถทำซ้ำได้</p>
+                        </div>
+                    </div>
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-start gap-3">
+                        <div class="w-9 h-9 rounded-lg bg-navy-900 text-gold-400 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-award"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-heading font-semibold text-sm text-navy-900">รับใบประกาศนียบัตร</h3>
+                            <p class="text-xs text-slate-600 mt-0.5">เกณฑ์ผ่าน 60% (12/20 ข้อ) พิมพ์หรือบันทึกเป็นรูปได้</p>
+                        </div>
+                    </div>
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 flex items-start gap-3">
+                        <div class="w-9 h-9 rounded-lg bg-navy-900 text-gold-400 flex items-center justify-center shrink-0">
+                            <i class="fa-solid fa-book-open-reader"></i>
+                        </div>
+                        <div>
+                            <h3 class="font-heading font-semibold text-sm text-navy-900">มีเฉลยอ้างอิงมาตรา</h3>
+                            <p class="text-xs text-slate-600 mt-0.5">แสดงคำอธิบายกฎหมายครบทั้ง 20 ข้อหลังส่งคำตอบ</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Student Registration Form -->
+                <form id="start-form" onsubmit="handleStartQuiz(event)" class="space-y-4 max-w-xl mx-auto">
+                    <div>
+                        <label for="student-name" class="block text-sm font-semibold text-navy-900 mb-1.5">ชื่อ - นามสกุล <span class="text-red-500">*</span></label>
+                        <input type="text" id="student-name" required="" placeholder="เช่น เด็กชายรักเรียน ใจดี" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-navy-800 focus:border-navy-800 transition">
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div>
+                            <label for="student-id" class="block text-sm font-semibold text-navy-900 mb-1.5">รหัสนักเรียน / เลขที่ <span class="text-red-500">*</span></label>
+                            <input type="text" id="student-id" required="" placeholder="เช่น 67001 หรือ เลขที่ 12" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-navy-800 focus:border-navy-800 transition">
+                        </div>
+                        <div>
+                            <label for="student-class" class="block text-sm font-semibold text-navy-900 mb-1.5">ชั้น / ห้องเรียน <span class="text-red-500">*</span></label>
+                            <input type="text" id="student-class" required="" placeholder="เช่น ม.3/1 หรือ ปวช.1" class="w-full px-4 py-2.5 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-navy-800 focus:border-navy-800 transition">
+                        </div>
+                    </div>
+                    <div id="register-error" class="hidden p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
+                        <i class="fa-solid fa-triangle-exclamation"></i>
+                        <span id="register-error-text"></span>
+                    </div>
+                    <button type="submit" class="w-full py-3.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-gold-400 font-heading font-semibold text-base shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 flex items-center justify-center gap-2 mt-2">
+                        <span>เริ่มทำแบบทดสอบ</span>
+                        <i class="fa-solid fa-arrow-right"></i>
+                    </button>
+                </form>
+            </div>
+        </section>
+
+        <!-- ================= VIEW 2: QUIZ INTERFACE ================= -->
+        <section id="view-quiz" class="hidden space-y-5">
+            <!-- Student Info & Progress Card -->
+            <div class="bg-white rounded-2xl shadow-md p-4 sm:p-5 border border-slate-200">
+                <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                    <div class="flex items-center gap-2 text-sm text-navy-900">
+                        <i class="fa-solid fa-user-graduate text-gold-500"></i>
+                        <span id="quiz-student-badge" class="font-semibold"></span>
+                    </div>
+                    <div class="text-sm font-semibold text-navy-900 bg-slate-100 px-3 py-1 rounded-full">
+                        ข้อที่ <span id="current-q-num" class="text-navy-900">1</span> / 20
+                        <span class="text-slate-400 mx-1">|</span>
+                        ตอบแล้ว <span id="answered-count" class="text-emerald-600">0</span>/20
+                    </div>
+                </div>
+                <!-- Progress Bar -->
+                <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                    <div id="progress-bar" class="bg-gradient-to-r from-navy-900 to-gold-500 h-2.5 rounded-full transition-all duration-300" style="width: 5%"></div>
+                </div>
+            </div>
+
+            <!-- Question Card -->
+            <div class="bg-white rounded-2xl shadow-xl p-6 sm:p-8 border border-slate-200">
+                <div class="flex items-start gap-3 mb-6">
+                    <span id="question-badge" class="shrink-0 w-9 h-9 rounded-xl bg-navy-900 text-gold-400 font-heading font-bold flex items-center justify-center shadow-sm">
+                        1
+                    </span>
+                    <h3 id="question-text" class="text-lg sm:text-xl font-heading font-semibold text-navy-950 leading-relaxed pt-1">
+                        <!-- Question text injected here -->
+                    </h3>
+                </div>
+
+                <!-- Options List -->
+                <div id="options-container" class="space-y-3">
+                    <!-- Options injected here -->
+                </div>
+
+                <!-- Navigation Buttons -->
+                <div class="flex flex-wrap items-center justify-between gap-3 mt-8 pt-6 border-t border-slate-200">
+                    <button id="btn-prev" onclick="prevQuestion()" class="px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 font-medium text-sm transition flex items-center gap-2 disabled:opacity-40 disabled:cursor-not-allowed">
+                        <i class="fa-solid fa-chevron-left"></i> ย้อนกลับ
+                    </button>
+
+                    <div class="flex items-center gap-2">
+                        <button id="btn-next" onclick="nextQuestion()" class="px-6 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-white font-medium text-sm transition flex items-center gap-2 shadow-sm">
+                            ถัดไป <i class="fa-solid fa-chevron-right"></i>
+                        </button>
+                        <button id="btn-submit-quiz" onclick="confirmSubmitQuiz()" class="hidden px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-heading font-semibold text-sm transition flex items-center gap-2 shadow-md">
+                            <i class="fa-solid fa-paper-plane"></i> ส่งคำตอบ
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Question Navigator Palette -->
+            <div class="bg-white rounded-2xl shadow-md p-4 sm:p-5 border border-slate-200">
+                <div class="flex items-center justify-between mb-3">
+                    <h4 class="text-xs sm:text-sm font-heading font-semibold text-slate-600">เลือกข้อที่ต้องการตรวจสอบ</h4>
+                    <span class="text-xs text-slate-500">สีน้ำเงินเข้ม = ตอบแล้ว</span>
+                </div>
+                <div id="question-palette" class="grid grid-cols-5 sm:grid-cols-10 gap-2">
+                    <!-- 20 number buttons injected here -->
+                </div>
+            </div>
+        </section>
+
+        <!-- ================= VIEW 3: RESULT & CERTIFICATE ================= -->
+        <section id="view-result" class="hidden space-y-6">
+            <!-- Score Summary Card -->
+            <div class="bg-white rounded-2xl shadow-xl overflow-hidden border border-slate-200 no-print">
+                <div class="bg-navy-900 text-white p-6 sm:p-8 text-center">
+                    <div id="result-status-badge" class="inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-semibold mb-4">
+                        <!-- Pass / Fail Badge -->
+                    </div>
+                    <h2 class="text-2xl sm:text-3xl font-heading font-bold text-white mb-1">สรุปผลการทดสอบ</h2>
+                    <p id="result-student-info" class="text-slate-300 text-sm"></p>
+
+                    <div class="flex justify-center items-center gap-6 sm:gap-10 mt-6">
+                        <div class="text-center">
+                            <div class="text-4xl sm:text-5xl font-heading font-bold text-gold-400" id="result-score">0/20</div>
+                            <div class="text-xs text-slate-300 mt-1">คะแนนที่ได้</div>
+                        </div>
+                        <div class="h-12 w-px bg-slate-700"></div>
+                        <div class="text-center">
+                            <div class="text-4xl sm:text-5xl font-heading font-bold text-white" id="result-percent">0%</div>
+                            <div class="text-xs text-slate-300 mt-1">คิดเป็นร้อยละ</div>
+                        </div>
+                        <div class="h-12 w-px bg-slate-700 hidden sm:block"></div>
+                        <div class="text-center hidden sm:block">
+                            <div class="text-2xl font-heading font-bold text-emerald-400" id="result-correct-count">0</div>
+                            <div class="text-xs text-slate-300 mt-1">ตอบถูก</div>
+                        </div>
+                        <div class="text-center hidden sm:block">
+                            <div class="text-2xl font-heading font-bold text-rose-400" id="result-wrong-count">0</div>
+                            <div class="text-xs text-slate-300 mt-1">ตอบผิด</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Lock Notice -->
+                <div class="bg-amber-50 border-b border-amber-200 px-6 py-3 flex items-center justify-center gap-2 text-amber-800 text-xs sm:text-sm">
+                    <i class="fa-solid fa-lock"></i>
+                    <span>ระบบได้บันทึกผลการสอบของคุณเรียบร้อยแล้ว (จำกัดสิทธิ์ทำแบบทดสอบ 1 ครั้ง)</span>
+                </div>
+
+                <!-- Action Buttons -->
+                <div class="p-5 flex flex-wrap justify-center gap-3 bg-slate-50">
+                    <button onclick="downloadCertificatePNG()" class="px-5 py-2.5 rounded-xl bg-navy-900 hover:bg-navy-800 text-gold-400 font-heading font-semibold text-sm shadow-md transition flex items-center gap-2">
+                        <i class="fa-solid fa-image"></i> ดาวน์โหลดรูปใบประกาศ (PNG)
+                    </button>
+                    <button onclick="window.print()" class="px-5 py-2.5 rounded-xl bg-gold-500 hover:bg-gold-400 text-navy-950 font-heading font-semibold text-sm shadow-md transition flex items-center gap-2">
+                        <i class="fa-solid fa-print"></i> พิมพ์ใบประกาศ / PDF
+                    </button>
+                    <button onclick="scrollToAnswers()" class="px-5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-navy-900 font-medium text-sm transition flex items-center gap-2">
+                        <i class="fa-solid fa-list-check"></i> ดูเฉลยละเอียดทั้ง 20 ข้อ
+                    </button>
+                </div>
+            </div>
+
+            <!-- Certificate Display Area -->
+            <div id="certificate-print-area" class="w-full overflow-x-auto">
+                <div class="certificate-border rounded-lg max-w-4xl mx-auto">
+                    <div class="certificate-inner text-center">
+                        <!-- Gold Corners -->
+                        <div class="corner-ornament top-2 left-2 border-t-4 border-l-4"></div>
+                        <div class="corner-ornament top-2 right-2 border-t-4 border-r-4"></div>
+                        <div class="corner-ornament bottom-2 left-2 border-b-4 border-l-4"></div>
+                        <div class="corner-ornament bottom-2 right-2 border-b-4 border-r-4"></div>
+
+                        <!-- Header Crest -->
+                        <div class="mb-3">
+                            <div class="inline-flex items-center justify-center w-16 h-16 rounded-full bg-navy-900 text-gold-400 border-2 border-gold-500 shadow-md">
+                                <i class="fa-solid fa-award text-3xl"></i>
+                            </div>
+                        </div>
+
+                        <p class="text-xs sm:text-sm tracking-[0.2em] uppercase text-gold-600 font-semibold mb-1">CERTIFICATE OF ACHIEVEMENT</p>
+                        <h2 class="text-2xl sm:text-4xl font-heading font-bold text-navy-900 mb-4">เกียรติบัตรฉบับนี้มอบไว้เพื่อแสดงว่า</h2>
+
+                        <div class="my-5 py-2 border-b-2 border-gold-500/60 max-w-lg mx-auto">
+                            <p id="cert-name" class="text-2xl sm:text-4xl font-heading font-bold text-navy-900">-</p>
+                        </div>
+
+                        <p class="text-sm sm:text-base text-slate-700 mb-1">
+                            รหัสนักเรียน/เลขที่ <span id="cert-id" class="font-semibold text-navy-900">-</span>
+                            &nbsp;&nbsp;ชั้น/ห้อง <span id="cert-class" class="font-semibold text-navy-900">-</span>
+                        </p>
+
+                        <p class="text-sm sm:text-base text-slate-700 mt-4 leading-relaxed max-w-2xl mx-auto">
+                            ได้เข้าร่วมและผ่านการทดสอบออนไลน์วัดความรู้ เรื่อง<br>
+                            <span class="font-heading font-bold text-navy-900 text-base sm:text-lg">“พระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560”</span>
+                        </p>
+
+                        <div class="mt-5 inline-flex items-center gap-3 px-5 py-2 rounded-full bg-navy-900 text-white text-sm font-semibold shadow-sm">
+                            <span>คะแนนที่ได้: <span id="cert-score" class="text-gold-400">0/20</span></span>
+                            <span class="text-slate-500">|</span>
+                            <span id="cert-result-label" class="text-emerald-400">ผ่านเกณฑ์</span>
+                        </div>
+
+                        <div class="mt-8 pt-4 flex flex-col sm:flex-row items-center justify-between max-w-xl mx-auto gap-4 text-xs sm:text-sm text-slate-600">
+                            <div class="text-center">
+                                <p class="font-semibold text-navy-900" id="cert-date">-</p>
+                                <p class="text-xs text-slate-500 border-t border-slate-300 mt-1 pt-1 px-6">วันที่ทำการทดสอบ</p>
+                            </div>
+                            <div class="text-center">
+                                <p class="font-heading font-bold text-navy-900">นางสาวกนกพร รักษาเคน</p>
+                                <p class="text-xs text-slate-500 border-t border-slate-300 mt-1 pt-1 px-6">ครูผู้สอน</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Answer Key & Explanations -->
+            <div id="answer-review-section" class="bg-white rounded-2xl shadow-xl p-6 sm:p-8 border border-slate-200 no-print">
+                <h3 class="text-xl font-heading font-bold text-navy-900 mb-5 flex items-center gap-2">
+                    <i class="fa-solid fa-book-open text-gold-500"></i> เฉลยละเอียดและคำอธิบายอ้างอิงมาตรา (20 ข้อ)
+                </h3>
+                <div id="answer-review-list" class="space-y-4">
+                    <!-- Injected via JS -->
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ================= MODAL: CONFIRM SUBMIT ================= -->
+    <div id="modal-confirm-submit" class="hidden fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200">
+            <div class="w-12 h-12 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center text-2xl mx-auto mb-3">
+                <i class="fa-solid fa-circle-question"></i>
+            </div>
+            <h3 class="text-lg font-heading font-bold text-navy-900 text-center">ยืนยันการส่งคำตอบ?</h3>
+            <p id="confirm-submit-text" class="text-sm text-slate-600 text-center mt-2"></p>
+            <div class="flex gap-3 mt-6">
+                <button onclick="closeConfirmSubmitModal()" class="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-medium text-sm hover:bg-slate-50 transition">
+                    กลับไปตรวจสอบ
+                </button>
+                <button onclick="finalizeSubmission()" class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition shadow-md">
+                    ยืนยันส่งคำตอบ
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ================= MODAL: TEACHER DASHBOARD ================= -->
+    <div id="modal-teacher" class="hidden fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-sm flex items-center justify-center p-4 no-print">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-slate-200">
+            <!-- Header -->
+            <div class="bg-navy-900 text-white px-6 py-4 flex items-center justify-between">
+                <div class="flex items-center gap-2.5">
+                    <i class="fa-solid fa-chalkboard-user text-gold-400 text-xl"></i>
+                    <h3 class="font-heading font-bold text-base sm:text-lg">ระบบจัดการสำหรับครูผู้สอน</h3>
+                </div>
+                <button onclick="closeTeacherModal()" class="text-slate-300 hover:text-white text-xl transition">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+
+            <!-- Password Gate -->
+            <div id="teacher-auth" class="p-8 text-center">
+                <div class="w-14 h-14 rounded-2xl bg-navy-900/10 text-navy-900 flex items-center justify-center text-2xl mx-auto mb-3">
+                    <i class="fa-solid fa-key"></i>
+                </div>
+                <h4 class="font-heading font-semibold text-navy-900 mb-1">กรุณาใส่รหัสผ่านครูผู้สอน</h4>
+                <p class="text-xs text-slate-500 mb-4">รหัสผ่านเริ่มต้นคือ <code class="bg-slate-100 px-1.5 py-0.5 rounded font-bold text-navy-900">1234</code></p>
+                <div class="max-w-xs mx-auto flex gap-2">
+                    <input type="password" id="teacher-pass-input" placeholder="รหัสผ่าน" class="flex-1 px-4 py-2 rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-navy-800 text-center" onkeydown="if(event.key==='Enter') verifyTeacherPass()">
+                    <button onclick="verifyTeacherPass()" class="px-4 py-2 rounded-xl bg-navy-900 text-gold-400 font-semibold text-sm hover:bg-navy-800 transition">เข้าสู่ระบบ</button>
+                </div>
+                <p id="teacher-auth-error" class="text-xs text-red-500 mt-2 hidden">รหัสผ่านไม่ถูกต้อง</p>
+            </div>
+
+            <!-- Dashboard Content (Hidden until authenticated) -->
+            <div id="teacher-content" class="hidden flex-1 overflow-y-auto p-6 space-y-6">
+                <!-- Export / Instructions Box -->
+                <div class="bg-slate-50 border border-slate-200 rounded-xl p-4">
+                    <h4 class="font-heading font-semibold text-navy-900 text-sm mb-2 flex items-center gap-2">
+                        <i class="fa-solid fa-share-nodes text-gold-600"></i> วิธีส่งข้อสอบให้นักเรียนทำออนไลน์
+                    </h4>
+                    <ol class="text-xs text-slate-600 space-y-1 list-decimal list-inside mb-3">
+                        <li>กดปุ่ม <strong>"ดาวน์โหลดไฟล์ข้อสอบ (.html)"</strong> ด้านล่าง</li>
+                        <li>นำไฟล์ที่ได้ไปอัปโหลดขึ้นโฮสต์ฟรี เช่น <strong>Netlify Drop</strong>, <strong>GitHub Pages</strong> หรือแนบโค้ดใน <strong>Google Sites</strong></li>
+                        <li>ส่งลิงก์ให้นักเรียนเปิดทำผ่านมือถือหรือคอมพิวเตอร์ได้ทันที (ไม่ต้องติดตั้งโปรแกรมใดๆ)</li>
+                    </ol>
+                    <div class="flex flex-wrap gap-2">
+                        <button onclick="exportQuizHTML()" class="px-4 py-2 rounded-lg bg-navy-900 text-gold-400 text-xs font-semibold hover:bg-navy-800 transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-download"></i> ดาวน์โหลดไฟล์ข้อสอบ (.html)
+                        </button>
+                        <button onclick="resetAllAttempts()" class="px-4 py-2 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 transition flex items-center gap-1.5">
+                            <i class="fa-solid fa-rotate-left"></i> ล้างสถานะการล็อก (Reset เครื่องนี้)
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Student History Table -->
+                <div>
+                    <h4 class="font-heading font-semibold text-navy-900 text-sm mb-2 flex items-center gap-2">
+                        <i class="fa-solid fa-clock-rotate-left text-navy-800"></i> ประวัติผลการสอบในอุปกรณ์นี้
+                    </h4>
+                    <div class="overflow-x-auto border border-slate-200 rounded-xl">
+                        <table class="w-full text-left text-xs">
+                            <thead class="bg-slate-100 text-navy-900 font-semibold">
+                                <tr>
+                                    <th class="p-3">ชื่อ-นามสกุล</th>
+                                    <th class="p-3">รหัส/เลขที่</th>
+                                    <th class="p-3">ห้อง</th>
+                                    <th class="p-3 text-center">คะแนน</th>
+                                    <th class="p-3">วันที่สอบ</th>
+                                </tr>
+                            </thead>
+                            <tbody id="teacher-history-body" class="divide-y divide-slate-200">
+                                <!-- Rows injected via JS -->
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Full 20 Answer Key -->
+                <div>
+                    <h4 class="font-heading font-semibold text-navy-900 text-sm mb-2 flex items-center gap-2">
+                        <i class="fa-solid fa-check-double text-emerald-600"></i> เฉลยข้อสอบทั้งหมด 20 ข้อ
+                    </h4>
+                    <div id="teacher-answer-key" class="space-y-2 max-h-60 overflow-y-auto pr-1">
+                        <!-- Answer key injected via JS -->
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="bg-white border-t border-slate-200 py-4 text-center text-xs text-slate-500 no-print">
+        <p>แบบทดสอบออนไลน์เรื่อง พ.ร.บ.ว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560 • ทำงานได้แบบ Offline และ Online ในไฟล์เดียว</p>
+    </footer>
+
+    <!-- ================= JAVASCRIPT LOGIC ================= -->
+    <script>
+        // 1. Quiz Data (20 Questions with Options, Correct Answer Index, Explanation)
+        const quizData = [
+            {
+                q: "พระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560 มีผลใช้บังคับเมื่อใด?",
+                options: [
+                    "ก. ทันทีในวันประกาศในราชกิจจานุเบกษา",
+                    "ข. เมื่อพ้นกำหนด 60 วันนับแต่วันประกาศในราชกิจจานุเบกษา",
+                    "ค. เมื่อพ้นกำหนด 90 วันนับแต่วันประกาศในราชกิจจานุเบกษา",
+                    "ง. เมื่อพ้นกำหนด 120 วันนับแต่วันประกาศในราชกิจจานุเบกษา"
+                ],
+                answer: 3,
+                explanation: "มาตรา 2 ให้ใช้บังคับเมื่อพ้นกำหนดหนึ่งร้อยยี่สิบวันนับแต่วันประกาศในราชกิจจานุเบกษาเป็นต้นไป"
+            },
+            {
+                q: "ตามมาตรา 4 (ที่แก้ไขใหม่) รัฐมนตรีว่าการกระทรวงใดเป็นผู้รักษาการตามพระราชบัญญัตินี้?",
+                options: [
+                    "ก. รัฐมนตรีว่าการกระทรวงเทคโนโลยีสารสนเทศและการสื่อสาร",
+                    "ข. รัฐมนตรีว่าการกระทรวงดิจิทัลเพื่อเศรษฐกิจและสังคม",
+                    "ค. รัฐมนตรีว่าการกระทรวงมหาดไทย",
+                    "ง. รัฐมนตรีว่าการกระทรวงยุติธรรม"
+                ],
+                answer: 1,
+                explanation: "มาตรา 4 ให้รัฐมนตรีว่าการกระทรวงดิจิทัลเพื่อเศรษฐกิจและสังคมรักษาการตามพระราชบัญญัตินี้"
+            },
+            {
+                q: "การส่งข้อมูลคอมพิวเตอร์หรือจดหมายอิเล็กทรอนิกส์ (สแปม) ที่ก่อให้เกิดความเดือดร้อนรำคาญโดยไม่เปิดโอกาสให้ผู้รับบอกเลิกหรือปฏิเสธได้โดยง่าย มีโทษอย่างไร?",
+                options: [
+                    "ก. จำคุกไม่เกิน 1 ปี",
+                    "ข. ปรับไม่เกิน 100,000 บาท",
+                    "ค. ปรับไม่เกิน 200,000 บาท",
+                    "ง. จำคุกไม่เกิน 2 ปี และปรับไม่เกิน 40,000 บาท"
+                ],
+                answer: 2,
+                explanation: "มาตรา 11 วรรคสอง ต้องระวางโทษปรับไม่เกินสองแสนบาท"
+            },
+            {
+                q: "หากการกระทำความผิดต่อข้อมูลคอมพิวเตอร์ที่เกี่ยวกับความมั่นคงปลอดภัยของประเทศ หรือโครงสร้างพื้นฐานอันเป็นประโยชน์สาธารณะ (มาตรา 12 วรรคหนึ่ง) โดยมิได้มีเจตนาฆ่า แต่เป็นเหตุให้บุคคลอื่นถึงแก่ความตาย ต้องระวางโทษอย่างไร?",
+                options: [
+                    "ก. จำคุกตั้งแต่ 1 ปีถึง 7 ปี และปรับตั้งแต่ 20,000 ถึง 140,000 บาท",
+                    "ข. จำคุกตั้งแต่ 1 ปีถึง 10 ปี และปรับตั้งแต่ 20,000 ถึง 200,000 บาท",
+                    "ค. จำคุกตั้งแต่ 3 ปีถึง 15 ปี และปรับตั้งแต่ 60,000 ถึง 300,000 บาท",
+                    "ง. จำคุกตั้งแต่ 5 ปีถึง 20 ปี และปรับตั้งแต่ 100,000 ถึง 400,000 บาท"
+                ],
+                answer: 3,
+                explanation: "มาตรา 12 วรรคสี่ ต้องระวางโทษจำคุกตั้งแต่ 5 ปีถึง 20 ปี และปรับตั้งแต่ 100,000 ถึง 400,000 บาท"
+            },
+            {
+                q: "ตามมาตรา 12/1 ถ้าการกระทำความผิดตามมาตรา 9 หรือมาตรา 10 เป็นเหตุให้เกิดอันตรายแก่บุคคลอื่นหรือทรัพย์สินของผู้อื่น ต้องระวางโทษอย่างไร?",
+                options: [
+                    "ก. จำคุกไม่เกิน 5 ปี และปรับไม่เกิน 100,000 บาท",
+                    "ข. จำคุกไม่เกิน 10 ปี และปรับไม่เกิน 200,000 บาท",
+                    "ค. จำคุกตั้งแต่ 1 ปีถึง 7 ปี และปรับไม่เกิน 140,000 บาท",
+                    "ง. จำคุกตั้งแต่ 5 ปีถึง 20 ปี และปรับไม่เกิน 400,000 บาท"
+                ],
+                answer: 1,
+                explanation: "มาตรา 12/1 วรรคหนึ่ง จำคุกไม่เกิน 10 ปี และปรับไม่เกิน 200,000 บาท"
+            },
+            {
+                q: "ผู้ใดจำหน่ายหรือเผยแพร่ชุดคำสั่งที่จัดทำขึ้นโดยเฉพาะเพื่อนำไปใช้เป็นเครื่องมือในการกระทำความผิดตามมาตรา 12 วรรคหนึ่งหรือวรรคสาม ต้องระวางโทษตามมาตรา 13 วรรคสองอย่างไร?",
+                options: [
+                    "ก. จำคุกไม่เกิน 1 ปี หรือปรับไม่เกิน 20,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ข. จำคุกไม่เกิน 2 ปี หรือปรับไม่เกิน 40,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ค. จำคุกไม่เกิน 3 ปี หรือปรับไม่เกิน 60,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ง. จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท หรือทั้งจำทั้งปรับ"
+                ],
+                answer: 1,
+                explanation: "มาตรา 13 วรรคสอง จำคุกไม่เกิน 2 ปี หรือปรับไม่เกิน 40,000 บาท หรือทั้งจำทั้งปรับ"
+            },
+            {
+                q: "ตามมาตรา 14 (1) การนำเข้าข้อมูลคอมพิวเตอร์ที่บิดเบือนหรือปลอม หรืออันเป็นเท็จโดยทุจริตหรือหลอกลวง น่าจะเกิดความเสียหายแก่ประชาชน ต้องมีลักษณะใด?",
+                options: [
+                    "ก. เป็นความผิดฐานหมิ่นประมาทตามประมวลกฎหมายอาญา",
+                    "ข. อันมิใช่การกระทำความผิดฐานหมิ่นประมาทตามประมวลกฎหมายอาญา",
+                    "ค. ต้องเป็นการกระทำต่อบุคคลใดบุคคลหนึ่งเท่านั้น",
+                    "ง. ต้องได้รับความเห็นชอบจากคณะกรรมการกลั่นกรองก่อน"
+                ],
+                answer: 1,
+                explanation: "มาตรา 14 (1) ระบุชัดเจนว่า \"อันมิใช่การกระทำความผิดฐานหมิ่นประมาทตามประมวลกฎหมายอาญา\""
+            },
+            {
+                q: "ข้อใดคือโทษของการกระทำความผิดตามมาตรา 14 วรรคหนึ่ง (เช่น นำเข้าข้อมูลลามกที่ประชาชนทั่วไปอาจเข้าถึงได้)?",
+                options: [
+                    "ก. จำคุกไม่เกิน 3 ปี หรือปรับไม่เกิน 60,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ข. จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ค. จำคุกไม่เกิน 3 ปี และปรับไม่เกิน 200,000 บาท",
+                    "ง. ปรับไม่เกิน 200,000 บาทอย่างเดียว"
+                ],
+                answer: 1,
+                explanation: "มาตรา 14 วรรคหนึ่ง จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท หรือทั้งจำทั้งปรับ"
+            },
+            {
+                q: "ถ้าการกระทำความผิดตามมาตรา 14 (1) มิได้กระทำต่อประชาชน แต่เป็นการกระทำต่อบุคคลใดบุคคลหนึ่ง กฎหมายกำหนดให้มีลักษณะทางคดีและโทษอย่างไร?",
+                options: [
+                    "ก. ยอมความไม่ได้ จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท",
+                    "ข. ยอมความได้ จำคุกไม่เกิน 3 ปี หรือปรับไม่เกิน 60,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ค. ยอมความได้ ปรับไม่เกิน 200,000 บาท",
+                    "ง. ยอมความไม่ได้ จำคุกไม่เกิน 3 ปี และปรับไม่เกิน 200,000 บาท"
+                ],
+                answer: 1,
+                explanation: "มาตรา 14 วรรคสอง จำคุกไม่เกิน 3 ปี หรือปรับไม่เกิน 60,000 บาท หรือทั้งจำทั้งปรับ และเป็นความผิดอันยอมความได้"
+            },
+            {
+                q: "ตามมาตรา 15 ผู้ให้บริการจะไม่ต้องรับโทษเมื่อพิสูจน์ได้ว่าได้ปฏิบัติตามสิ่งใด?",
+                options: [
+                    "ก. คำร้องขอของผู้เสียหายภายใน 24 ชั่วโมง",
+                    "ข. ประกาศของรัฐมนตรีที่กำหนดขั้นตอนการแจ้งเตือน การระงับ และการนำข้อมูลออกจากระบบคอมพิวเตอร์",
+                    "ค. มติของสภานิติบัญญัติแห่งชาติ",
+                    "ง. หนังสือยินยอมจากผู้ใช้งานอินเทอร์เน็ต"
+                ],
+                answer: 1,
+                explanation: "มาตรา 15 วรรคสาม ถ้าผู้ให้บริการพิสูจน์ได้ว่าตนได้ปฏิบัติตามประกาศของรัฐมนตรีที่ออกตามวรรคสอง ผู้นั้นไม่ต้องรับโทษ"
+            },
+            {
+                q: "การตัดต่อ เติม หรือดัดแปลงภาพของผู้อื่นที่น่าจะทำให้ผู้อื่นเสียชื่อเสียง ถูกดูหมิ่น ถูกเกลียดชัง หรือได้รับความอับอาย ตามมาตรา 16 มีโทษอย่างไร?",
+                options: [
+                    "ก. จำคุกไม่เกิน 3 ปี และปรับไม่เกิน 200,000 บาท",
+                    "ข. จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท",
+                    "ค. จำคุกไม่เกิน 2 ปี หรือปรับไม่เกิน 40,000 บาท",
+                    "ง. ปรับไม่เกิน 200,000 บาท"
+                ],
+                answer: 0,
+                explanation: "มาตรา 16 วรรคหนึ่ง จำคุกไม่เกิน 3 ปี และปรับไม่เกิน 200,000 บาท"
+            },
+            {
+                q: "ในกรณีใดที่การนำเข้าภาพตัดต่อตามมาตรา 16 วรรคหนึ่งหรือวรรคสอง จะ \"ไม่มีความผิด\"?",
+                options: [
+                    "ก. เป็นการทำเพื่อความบันเทิงส่วนตัวและเผยแพร่ในกลุ่มสาธารณะ",
+                    "ข. เป็นการนำเข้าโดยสุจริตอันเป็นการติชมด้วยความเป็นธรรมอันเป็นวิสัยของประชาชนย่อมกระทำ",
+                    "ค. เป็นการนำเข้าภาพของผู้ที่เสียชีวิตไปแล้วเกิน 1 ปี",
+                    "ง. เป็นการส่งต่อภาพที่คนอื่นตัดต่อไว้ก่อนแล้ว"
+                ],
+                answer: 1,
+                explanation: "มาตรา 16 วรรคสาม เป็นการนำเข้าสู่ระบบคอมพิวเตอร์โดยสุจริตอันเป็นการติชมด้วยความเป็นธรรม"
+            },
+            {
+                q: "ผู้ใดรู้ว่าข้อมูลคอมพิวเตอร์ในความครอบครองของตนเป็นข้อมูลที่ศาลสั่งให้ทำลายตามมาตรา 16/1 แล้วฝ่าฝืนไม่ทำลาย ต้องระวางโทษตามมาตรา 16/2 อย่างไร?",
+                options: [
+                    "ก. ต้องระวางโทษเท่ากับโทษที่บัญญัติไว้ในมาตรา 14 หรือมาตรา 16",
+                    "ข. ต้องระวางโทษกึ่งหนึ่งของโทษที่บัญญัติไว้ในมาตรา 14 หรือมาตรา 16 แล้วแต่กรณี",
+                    "ค. ต้องระวางโทษสองเท่าของโทษที่บัญญัติไว้ในมาตรา 14 หรือมาตรา 16",
+                    "ง. ต้องระวางโทษปรับไม่เกิน 50,000 บาท"
+                ],
+                answer: 1,
+                explanation: "มาตรา 16/2 ต้องระวางโทษกึ่งหนึ่งของโทษที่บัญญัติไว้ในมาตรา 14 หรือมาตรา 16 แล้วแต่กรณี"
+            },
+            {
+                q: "คณะกรรมการเปรียบเทียบที่รัฐมนตรีแต่งตั้งตามมาตรา 17/1 มีจำนวนกี่คน และคนหนึ่งต้องเป็นใคร?",
+                options: [
+                    "ก. 3 คน โดยคนหนึ่งต้องเป็นพนักงานสอบสวนตามประมวลกฎหมายวิธีพิจารณาความอาญา",
+                    "ข. 5 คน โดยคนหนึ่งต้องเป็นผู้พิพากษา",
+                    "ค. 7 คน โดยคนหนึ่งต้องเป็นพนักงานอัยการ",
+                    "ง. 9 คน โดยสามคนต้องมาจากภาคเอกชน"
+                ],
+                answer: 0,
+                explanation: "มาตรา 17/1 วรรคสอง มีจำนวน 3 คนซึ่งคนหนึ่งต้องเป็นพนักงานสอบสวนตาม ป.วิ.อาญา"
+            },
+            {
+                q: "เมื่อศาลมีคำสั่งอนุญาตให้พนักงานเจ้าหน้าที่ดำเนินการตามมาตรา 18 (4) (5) (6) (7) และ (8) พนักงานเจ้าหน้าที่ต้องส่งสำเนาบันทึกรายละเอียดและเหตุผลให้ศาลภายในเวลากี่ชั่วโมงนับแต่เวลาลงมือดำเนินการ?",
+                options: [
+                    "ก. 24 ชั่วโมง",
+                    "ข. 48 ชั่วโมง",
+                    "ค. 72 ชั่วโมง",
+                    "ง. 7 วัน"
+                ],
+                answer: 1,
+                explanation: "มาตรา 19 วรรคสาม ภายใน 48 ชั่วโมงนับแต่เวลาลงมือดำเนินการ"
+            },
+            {
+                q: "พนักงานเจ้าหน้าที่จะสั่งยึดหรืออายัดระบบคอมพิวเตอร์ตามมาตรา 18 (8) ไว้ได้นานที่สุดไม่เกินกี่วัน และหากจำเป็นศาลจะอนุญาตให้ขยายเวลาได้รวมกันอีกไม่เกินกี่วัน?",
+                options: [
+                    "ก. ยึดได้ไม่เกิน 15 วัน ขยายได้อีกไม่เกิน 30 วัน",
+                    "ข. ยึดได้ไม่เกิน 30 วัน ขยายได้อีกไม่เกิน 60 วัน",
+                    "ค. ยึดได้ไม่เกิน 60 วัน ขยายได้อีกไม่เกิน 90 วัน",
+                    "ง. ยึดได้ไม่เกิน 90 วัน ขยายได้อีกไม่เกิน 1 ปี"
+                ],
+                answer: 1,
+                explanation: "มาตรา 19 วรรคห้า ยึดหรืออายัดไว้เกิน 30 วันมิได้ และศาลขยายเวลาครั้งเดียวหรือหลายครั้งรวมกันได้อีกไม่เกิน 60 วัน"
+            },
+            {
+                q: "คณะกรรมการกลั่นกรองข้อมูลคอมพิวเตอร์ตามมาตรา 20 มีกรรมการคณะละกี่คน และต้องมาจากผู้แทนภาคเอกชนกี่คน?",
+                options: [
+                    "ก. 5 คน มาจากภาคเอกชน 2 คน",
+                    "ข. 7 คน มาจากภาคเอกชน 3 คน",
+                    "ค. 9 คน มาจากภาคเอกชน 3 คน",
+                    "ง. 12 คน มาจากภาคเอกชน 4 คน"
+                ],
+                answer: 2,
+                explanation: "มาตรา 20 วรรคสาม มีกรรมการจำนวน 9 คน ซึ่ง 3 ใน 9 คนต้องมาจากผู้แทนภาคเอกชน"
+            },
+            {
+                q: "พนักงานเจ้าหน้าที่หรือพนักงานสอบสวนที่กระทำโดยประมาทเป็นเหตุให้ผู้อื่นล่วงรู้ข้อมูลคอมพิวเตอร์ที่ได้มาตามมาตรา 18 ต้องระวางโทษตามมาตรา 23 อย่างไร?",
+                options: [
+                    "ก. จำคุกไม่เกิน 1 ปี หรือปรับไม่เกิน 20,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ข. จำคุกไม่เกิน 2 ปี หรือปรับไม่เกิน 40,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ค. จำคุกไม่เกิน 3 ปี หรือปรับไม่เกิน 60,000 บาท หรือทั้งจำทั้งปรับ",
+                    "ง. จำคุกไม่เกิน 5 ปี หรือปรับไม่เกิน 100,000 บาท หรือทั้งจำทั้งปรับ"
+                ],
+                answer: 0,
+                explanation: "มาตรา 23 จำคุกไม่เกิน 1 ปี หรือปรับไม่เกิน 20,000 บาท หรือทั้งจำทั้งปรับ"
+            },
+            {
+                q: "ตามมาตรา 26 ผู้ให้บริการต้องเก็บรักษาข้อมูลจราจรทางคอมพิวเตอร์ไว้ไม่น้อยกว่ากี่วัน และในกรณีจำเป็นพนักงานเจ้าหน้าที่สั่งให้เก็บได้ไม่เกินเท่าใด?",
+                options: [
+                    "ก. ไม่น้อยกว่า 30 วัน สั่งเก็บเพิ่มได้ไม่เกิน 1 ปี",
+                    "ข. ไม่น้อยกว่า 60 วัน สั่งเก็บเพิ่มได้ไม่เกิน 1 ปี",
+                    "ค. ไม่น้อยกว่า 90 วัน สั่งเก็บเพิ่มได้ไม่เกิน 2 ปี",
+                    "ง. ไม่น้อยกว่า 120 วัน สั่งเก็บเพิ่มได้ไม่เกิน 3 ปี"
+                ],
+                answer: 2,
+                explanation: "มาตรา 26 วรรคหนึ่ง เก็บไว้ไม่น้อยกว่า 90 วัน กรณีจำเป็นสั่งเก็บเกิน 90 วันแต่ไม่เกิน 2 ปี"
+            },
+            {
+                q: "บรรดาระเบียบหรือประกาศที่ต้องออกตามพระราชบัญญัตินี้ ให้ดำเนินการออกให้แล้วเสร็จภายในกี่วันนับแต่วันที่พระราชบัญญัตินี้ใช้บังคับ?",
+                options: [
+                    "ก. 30 วัน",
+                    "ข. 60 วัน",
+                    "ค. 90 วัน",
+                    "ง. 120 วัน"
+                ],
+                answer: 1,
+                explanation: "มาตรา 20 วรรคสอง ให้ดำเนินการให้แล้วเสร็จภายใน 60 วันนับแต่วันที่พระราชบัญญัตินี้ใช้บังคับ"
+            }
+        ];
+
+        // Constants & State
+        const STORAGE_KEY_LATEST = "cca2560_quiz_latest_result";
+        const STORAGE_KEY_HISTORY = "cca2560_quiz_history";
+        const PASS_SCORE = 12; // 60%
+        const TEACHER_PASSWORD = "1234";
+
+        let currentStudent = null;
+        let currentIndex = 0;
+        let userAnswers = new Array(quizData.length).fill(null);
+        let latestResult = null;
+
+        // Initialize App on Load
+        window.addEventListener("DOMContentLoaded", () => {
+            const savedLatest = localStorage.getItem(STORAGE_KEY_LATEST);
+            if (savedLatest) {
+                try {
+                    latestResult = JSON.parse(savedLatest);
+                    showResultView(latestResult);
+                } catch (e) {
+                    console.error("Failed to parse saved result", e);
+                }
+            }
+        });
+
+        // Toast Notification Helper
+        function showToast(msg, isError = false) {
+            const box = document.getElementById("toast-box");
+            const msgEl = document.getElementById("toast-message");
+            const icon = document.getElementById("toast-icon");
+            msgEl.textContent = msg;
+            icon.className = isError ? "fa-solid fa-circle-exclamation text-rose-400 text-lg" : "fa-solid fa-circle-check text-gold-400 text-lg";
+            box.classList.remove("hidden");
+            setTimeout(() => box.classList.add("hidden"), 3500);
+        }
+
+        // Format Thai Date
+        function getThaiDate() {
+            const d = new Date();
+            return d.toLocaleDateString("th-TH", {
+                year: "numeric",
+                month: "long",
+                day: "numeric"
+            });
+        }
+
+        // Handle Start Quiz
+        function handleStartQuiz(e) {
+            e.preventDefault();
+            const name = document.getElementById("student-name").value.trim();
+            const id = document.getElementById("student-id").value.trim();
+            const cls = document.getElementById("student-class").value.trim();
+            const errBox = document.getElementById("register-error");
+            const errText = document.getElementById("register-error-text");
+
+            // Check if this device or student ID has already attempted
+            const savedHistory = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || "[]");
+            const duplicate = savedHistory.find(item => item.student.id === id);
+            if (localStorage.getItem(STORAGE_KEY_LATEST) || duplicate) {
+                errText.textContent = "รหัสนักเรียนหรืออุปกรณ์นี้ได้ทำการส่งข้อสอบไปแล้ว ไม่สามารถทำซ้ำได้";
+                errBox.classList.remove("hidden");
+                return;
+            }
+
+            errBox.classList.add("hidden");
+            currentStudent = { name, id, cls };
+            userAnswers = new Array(quizData.length).fill(null);
+            currentIndex = 0;
+
+            document.getElementById("quiz-student-badge").textContent = `${name} (${id}) | ห้อง ${cls}`;
+            document.getElementById("view-welcome").classList.add("hidden");
+            document.getElementById("view-quiz").classList.remove("hidden");
+
+            renderPalette();
+            renderQuestion();
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
+        // Render Current Question
+        function renderQuestion() {
+            const q = quizData[currentIndex];
+            document.getElementById("question-badge").textContent = currentIndex + 1;
+            document.getElementById("current-q-num").textContent = currentIndex + 1;
+            document.getElementById("question-text").textContent = q.q;
+
+            const container = document.getElementById("options-container");
+            container.innerHTML = "";
+
+            q.options.forEach((opt, idx) => {
+                const isSelected = userAnswers[currentIndex] === idx;
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.onclick = () => selectOption(idx);
+                btn.className = `w-full text-left p-4 rounded-xl border-2 transition flex items-center gap-3 ${
+                    isSelected
+                        ? "border-navy-900 bg-navy-900/5 text-navy-900 font-semibold shadow-sm"
+                        : "border-slate-200 bg-white hover:border-navy-800/40 hover:bg-slate-50 text-slate-700"
+                }`;
+                btn.innerHTML = `
+                    <span class="w-6 h-6 rounded-full border-2 shrink-0 flex items-center justify-center ${
+                        isSelected ? "border-navy-900 bg-navy-900 text-gold-400" : "border-slate-300"
+                    }">
+                        ${isSelected ? '<i class="fa-solid fa-check text-xs"></i>' : ''}
+                    </span>
+                    <span class="text-sm sm:text-base leading-snug">${opt}</span>
+                `;
+                container.appendChild(btn);
+            });
+
+            // Update Progress & Buttons
+            const answered = userAnswers.filter(a => a !== null).length;
+            document.getElementById("answered-count").textContent = answered;
+            const percent = ((currentIndex + 1) / quizData.length) * 100;
+            document.getElementById("progress-bar").style.width = `${percent}%`;
+
+            document.getElementById("btn-prev").disabled = currentIndex === 0;
+            const isLast = currentIndex === quizData.length - 1;
+            document.getElementById("btn-next").classList.toggle("hidden", isLast);
+            document.getElementById("btn-submit-quiz").classList.toggle("hidden", !isLast);
+
+            updatePaletteHighlight();
+        }
+
+        function selectOption(idx) {
+            userAnswers[currentIndex] = idx;
+            renderQuestion();
+        }
+
+        function prevQuestion() {
+            if (currentIndex > 0) {
+                currentIndex--;
+                renderQuestion();
+            }
+        }
+
+        function nextQuestion() {
+            if (currentIndex < quizData.length - 1) {
+                currentIndex++;
+                renderQuestion();
+            }
+        }
+
+        // Question Palette
+        function renderPalette() {
+            const pal = document.getElementById("question-palette");
+            pal.innerHTML = "";
+            for (let i = 0; i < quizData.length; i++) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.textContent = i + 1;
+                btn.id = `pal-btn-${i}`;
+                btn.onclick = () => {
+                    currentIndex = i;
+                    renderQuestion();
+                };
+                btn.className = "h-9 rounded-lg text-xs font-semibold border transition";
+                pal.appendChild(btn);
+            }
+        }
+
+        function updatePaletteHighlight() {
+            for (let i = 0; i < quizData.length; i++) {
+                const btn = document.getElementById(`pal-btn-${i}`);
+                if (!btn) continue;
+                const isCurrent = i === currentIndex;
+                const isAnswered = userAnswers[i] !== null;
+
+                if (isCurrent) {
+                    btn.className = "h-9 rounded-lg text-xs font-bold border-2 border-gold-500 bg-navy-900 text-gold-400 shadow-sm transition";
+                } else if (isAnswered) {
+                    btn.className = "h-9 rounded-lg text-xs font-semibold border border-navy-800 bg-navy-800 text-white transition";
+                } else {
+                    btn.className = "h-9 rounded-lg text-xs font-medium border border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100 transition";
+                }
+            }
+        }
+
+        // Confirm Submit Modal
+        function confirmSubmitQuiz() {
+            const unanswered = userAnswers.filter(a => a === null).length;
+            const txt = document.getElementById("confirm-submit-text");
+            if (unanswered > 0) {
+                txt.innerHTML = `คุณยังไม่ได้ตอบคำถามจำนวน <strong class="text-rose-600">${unanswered} ข้อ</strong><br>เมื่อส่งคำตอบแล้วจะไม่สามารถกลับมาแก้ไขหรือทำซ้ำได้อีก`;
+            } else {
+                txt.innerHTML = `คุณตอบครบทั้ง <strong>20 ข้อ</strong> แล้ว<br>เมื่อส่งคำตอบแล้วจะไม่สามารถทำซ้ำได้อีก`;
+            }
+            document.getElementById("modal-confirm-submit").classList.remove("hidden");
+        }
+
+        function closeConfirmSubmitModal() {
+            document.getElementById("modal-confirm-submit").classList.add("hidden");
+        }
+
+        // Finalize & Lock Result
+        function finalizeSubmission() {
+            closeConfirmSubmitModal();
+
+            let score = 0;
+            quizData.forEach((q, idx) => {
+                if (userAnswers[idx] === q.answer) score++;
+            });
+
+            const resultObj = {
+                student: currentStudent,
+                answers: userAnswers,
+                score: score,
+                total: quizData.length,
+                percent: Math.round((score / quizData.length) * 100),
+                passed: score >= PASS_SCORE,
+                date: getThaiDate(),
+                timestamp: new Date().toISOString()
+            };
+
+            // Save to localStorage (Single Attempt Lock)
+            latestResult = resultObj;
+            localStorage.setItem(STORAGE_KEY_LATEST, JSON.stringify(resultObj));
+
+            const history = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || "[]");
+            history.push(resultObj);
+            localStorage.setItem(STORAGE_KEY_HISTORY, JSON.stringify(history));
+
+            showResultView(resultObj);
+            showToast("ส่งคำตอบเรียบร้อยแล้ว! บันทึกผลและออกใบประกาศนียบัตรสำเร็จ");
+        }
+
+        // Show Result & Certificate View
+        function showResultView(res) {
+            document.getElementById("view-welcome").classList.add("hidden");
+            document.getElementById("view-quiz").classList.add("hidden");
+            document.getElementById("view-result").classList.remove("hidden");
+
+            const badge = document.getElementById("result-status-badge");
+            if (res.passed) {
+                badge.className = "inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-semibold mb-4 bg-emerald-500/20 text-emerald-300 border border-emerald-400/40";
+                badge.innerHTML = '<i class="fa-solid fa-circle-check"></i> ผ่านเกณฑ์การทดสอบ (≥ 60%)';
+            } else {
+                badge.className = "inline-flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-semibold mb-4 bg-amber-500/20 text-amber-300 border border-amber-400/40";
+                badge.innerHTML = '<i class="fa-solid fa-award"></i> เข้าร่วมการทดสอบครบถ้วน';
+            }
+
+            document.getElementById("result-student-info").textContent = `${res.student.name} • รหัส/เลขที่: ${res.student.id} • ห้อง: ${res.student.cls}`;
+            document.getElementById("result-score").textContent = `${res.score}/${res.total}`;
+            document.getElementById("result-percent").textContent = `${res.percent}%`;
+            document.getElementById("result-correct-count").textContent = res.score;
+            document.getElementById("result-wrong-count").textContent = res.total - res.score;
+
+            // Certificate Fields
+            document.getElementById("cert-name").textContent = res.student.name;
+            document.getElementById("cert-id").textContent = res.student.id;
+            document.getElementById("cert-class").textContent = res.student.cls;
+            document.getElementById("cert-score").textContent = `${res.score}/${res.total} (${res.percent}%)`;
+            document.getElementById("cert-date").textContent = res.date;
+            const certLabel = document.getElementById("cert-result-label");
+            certLabel.textContent = res.passed ? "ผ่านเกณฑ์" : "เข้าร่วมทดสอบ";
+            certLabel.className = res.passed ? "text-emerald-400" : "text-amber-300";
+
+            // Render Detailed Answer Review
+            const list = document.getElementById("answer-review-list");
+            list.innerHTML = "";
+            quizData.forEach((q, idx) => {
+                const userAns = res.answers[idx];
+                const isCorrect = userAns === q.answer;
+                const card = document.createElement("div");
+                card.className = `p-4 rounded-xl border ${isCorrect ? "border-emerald-200 bg-emerald-50/40" : "border-rose-200 bg-rose-50/40"}`;
+                card.innerHTML = `
+                    <div class="flex items-start justify-between gap-2 mb-2">
+                        <p class="font-heading font-semibold text-navy-900 text-sm sm:text-base">
+                            ${idx + 1}. ${q.q}
+                        </p>
+                        <span class="shrink-0 px-2.5 py-0.5 rounded-full text-xs font-semibold ${isCorrect ? "bg-emerald-100 text-emerald-700" : "bg-rose-100 text-rose-700"}">
+                            ${isCorrect ? "ถูกต้อง" : "ไม่ถูกต้อง"}
+                        </span>
+                    </div>
+                    <div class="text-xs sm:text-sm space-y-1">
+                        <p>คำตอบของคุณ: <span class="${isCorrect ? "text-emerald-700 font-semibold" : "text-rose-700 font-semibold"}">${userAns !== null ? q.options[userAns] : "ไม่ได้ตอบ"}</span></p>
+                        ${!isCorrect ? `<p>เฉลยที่ถูกต้อง: <span class="text-emerald-700 font-semibold">${q.options[q.answer]}</span></p>` : ""}
+                        <p class="text-slate-600 mt-1.5 bg-white/80 p-2 rounded-lg border border-slate-200/70">
+                            <i class="fa-solid fa-scale-balanced text-gold-600 mr-1"></i> <strong>คำอธิบาย:</strong> ${q.explanation}
+                        </p>
+                    </div>
+                `;
+                list.appendChild(card);
+            });
+
+            window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+
+        function scrollToAnswers() {
+            document.getElementById("answer-review-section").scrollIntoView({ behavior: "smooth" });
+        }
+
+        // Download Certificate as PNG using HTML5 Canvas
+        function downloadCertificatePNG() {
+            if (!latestResult) return;
+            const canvas = document.createElement("canvas");
+            const width = 1200;
+            const height = 850;
+            canvas.width = width;
+            canvas.height = height;
+            const ctx = canvas.getContext("2d");
+
+            // Background
+            ctx.fillStyle = "#fffdf9";
+            ctx.fillRect(0, 0, width, height);
+
+            // Outer Navy Border
+            ctx.strokeStyle = "#0f2540";
+            ctx.lineWidth = 28;
+            ctx.strokeRect(14, 14, width - 28, height - 28);
+
+            // Inner Gold Border
+            ctx.strokeStyle = "#d4af37";
+            ctx.lineWidth = 5;
+            ctx.strokeRect(46, 46, width - 92, height - 92);
+
+            // Decorative Corners
+            ctx.lineWidth = 8;
+            const cSize = 55;
+            // Top-left
+            ctx.beginPath(); ctx.moveTo(60, 60 + cSize); ctx.lineTo(60, 60); ctx.lineTo(60 + cSize, 60); ctx.stroke();
+            // Top-right
+            ctx.beginPath(); ctx.moveTo(width - 60 - cSize, 60); ctx.lineTo(width - 60, 60); ctx.lineTo(width - 60, 60 + cSize); ctx.stroke();
+            // Bottom-left
+            ctx.beginPath(); ctx.moveTo(60, height - 60 - cSize); ctx.lineTo(60, height - 60); ctx.lineTo(60 + cSize, height - 60); ctx.stroke();
+            // Bottom-right
+            ctx.beginPath(); ctx.moveTo(width - 60 - cSize, height - 60); ctx.lineTo(width - 60, height - 60); ctx.lineTo(width - 60, height - 60 - cSize); ctx.stroke();
+
+            // Header Icon Circle
+            ctx.fillStyle = "#0f2540";
+            ctx.beginPath();
+            ctx.arc(width / 2, 140, 46, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = "#d4af37";
+            ctx.lineWidth = 4;
+            ctx.stroke();
+
+            ctx.fillStyle = "#f1c453";
+            ctx.font = "bold 40px Sarabun, sans-serif";
+            ctx.textAlign = "center";
+            ctx.fillText("★", width / 2, 155);
+
+            // Titles
+            ctx.fillStyle = "#b59226";
+            ctx.font = "bold 20px Prompt, sans-serif";
+            ctx.fillText("CERTIFICATE OF ACHIEVEMENT", width / 2, 225);
+
+            ctx.fillStyle = "#0f2540";
+            ctx.font = "bold 42px Prompt, sans-serif";
+            ctx.fillText("เกียรติบัตรฉบับนี้มอบไว้เพื่อแสดงว่า", width / 2, 285);
+
+            // Student Name
+            ctx.fillStyle = "#0f2540";
+            ctx.font = "bold 50px Prompt, sans-serif";
+            ctx.fillText(latestResult.student.name, width / 2, 375);
+
+            // Underline
+            ctx.strokeStyle = "#d4af37";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(width / 2 - 280, 395);
+            ctx.lineTo(width / 2 + 280, 395);
+            ctx.stroke();
+
+            // Details
+            ctx.fillStyle = "#334155";
+            ctx.font = "26px Sarabun, sans-serif";
+            ctx.fillText(`รหัสนักเรียน/เลขที่ ${latestResult.student.id}   ชั้น/ห้อง ${latestResult.student.cls}`, width / 2, 445);
+
+            ctx.fillText("ได้เข้าร่วมและผ่านการทดสอบออนไลน์วัดความรู้ เรื่อง", width / 2, 505);
+            ctx.fillStyle = "#0f2540";
+            ctx.font = "bold 28px Prompt, sans-serif";
+            ctx.fillText("“พระราชบัญญัติว่าด้วยการกระทำความผิดเกี่ยวกับคอมพิวเตอร์ (ฉบับที่ 2) พ.ศ. 2560”", width / 2, 550);
+
+            // Score Badge
+            ctx.fillStyle = "#0f2540";
+            roundRect(ctx, width / 2 - 210, 585, 420, 54, 27);
+            ctx.fill();
+
+            ctx.fillStyle = "#ffffff";
+            ctx.font = "bold 24px Sarabun, sans-serif";
+            const statusText = latestResult.passed ? "ผ่านเกณฑ์" : "เข้าร่วมทดสอบ";
+            ctx.fillText(`คะแนนที่ได้: ${latestResult.score}/${latestResult.total} (${latestResult.percent}%)  |  ${statusText}`, width / 2, 620);
+
+            // Signatures
+            ctx.fillStyle = "#0f2540";
+            ctx.font = "bold 24px Sarabun, sans-serif";
+            ctx.fillText(latestResult.date, width / 2 - 220, 725);
+            ctx.fillText("นางสาวกนกพร รักษาเคน", width / 2 + 220, 725);
+
+            ctx.strokeStyle = "#94a3b8";
+            ctx.lineWidth = 2;
+            ctx.beginPath(); ctx.moveTo(width / 2 - 340, 740); ctx.lineTo(width / 2 - 100, 740); ctx.stroke();
+            ctx.beginPath(); ctx.moveTo(width / 2 + 100, 740); ctx.lineTo(width / 2 + 340, 740); ctx.stroke();
+
+            ctx.fillStyle = "#64748b";
+            ctx.font = "20px Sarabun, sans-serif";
+            ctx.fillText("วันที่ทำการทดสอบ", width / 2 - 220, 770);
+            ctx.fillText("ครูผู้สอน", width / 2 + 220, 770);
+
+            // Trigger Download
+            const link = document.createElement("a");
+            link.download = `เกียรติบัตร_${latestResult.student.id}.png`;
+            link.href = canvas.toDataURL("image/png");
+            link.click();
+            showToast("ดาวน์โหลดรูปภาพใบประกาศนียบัตรเรียบร้อยแล้ว");
+        }
+
+        function roundRect(ctx, x, y, width, height, radius) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+        }
+
+        // Export Standalone HTML File
+        function exportQuizHTML() {
+            const htmlContent = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+            const blob = new Blob([htmlContent], { type: "text/html;charset=utf-8" });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement("a");
+            a.href = url;
+            a.download = "แบบทดสอบ_พรบ_คอมพิวเตอร์_2560.html";
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+            showToast("ส่งออกไฟล์ข้อสอบ (.html) สำเร็จแล้ว");
+        }
+
+        // Teacher Dashboard Modal Logic
+        function openTeacherModal() {
+            document.getElementById("modal-teacher").classList.remove("hidden");
+            document.getElementById("teacher-pass-input").value = "";
+            document.getElementById("teacher-auth-error").classList.add("hidden");
+        }
+
+        function closeTeacherModal() {
+            document.getElementById("modal-teacher").classList.add("hidden");
+        }
+
+        function verifyTeacherPass() {
+            const pass = document.getElementById("teacher-pass-input").value;
+            if (pass === TEACHER_PASSWORD) {
+                document.getElementById("teacher-auth").classList.add("hidden");
+                document.getElementById("teacher-content").classList.remove("hidden");
+                renderTeacherDashboard();
+            } else {
+                document.getElementById("teacher-auth-error").classList.remove("hidden");
+            }
+        }
+
+        function renderTeacherDashboard() {
+            // Render History
+            const tbody = document.getElementById("teacher-history-body");
+            const history = JSON.parse(localStorage.getItem(STORAGE_KEY_HISTORY) || "[]");
+            tbody.innerHTML = "";
+            if (history.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-slate-400">ยังไม่มีประวัติการทำข้อสอบในเครื่องนี้</td></tr>`;
+            } else {
+                history.slice().reverse().forEach(h => {
+                    const tr = document.createElement("tr");
+                    tr.innerHTML = `
+                        <td class="p-3 font-medium text-navy-900">${h.student.name}</td>
+                        <td class="p-3">${h.student.id}</td>
+                        <td class="p-3">${h.student.cls}</td>
+                        <td class="p-3 text-center font-bold ${h.passed ? 'text-emerald-600' : 'text-amber-600'}">${h.score}/${h.total}</td>
+                        <td class="p-3 text-slate-500">${h.date}</td>
+                    `;
+                    tbody.appendChild(tr);
+                });
+            }
+
+            // Render Full 20 Answer Key
+            const keyDiv = document.getElementById("teacher-answer-key");
+            keyDiv.innerHTML = "";
+            quizData.forEach((q, idx) => {
+                const div = document.createElement("div");
+                div.className = "p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs";
+                div.innerHTML = `
+                    <p class="font-semibold text-navy-900">${idx + 1}. ${q.q}</p>
+                    <p class="text-emerald-700 font-semibold mt-0.5">เฉลย: ${q.options[q.answer]}</p>
+                    <p class="text-slate-500 mt-0.5">${q.explanation}</p>
+                `;
+                keyDiv.appendChild(div);
+            });
+        }
+
+        function resetAllAttempts() {
+            localStorage.removeItem(STORAGE_KEY_LATEST);
+            localStorage.removeItem(STORAGE_KEY_HISTORY);
+            latestResult = null;
+            currentStudent = null;
+            userAnswers = new Array(quizData.length).fill(null);
+            currentIndex = 0;
+
+            closeTeacherModal();
+            document.getElementById("view-result").classList.add("hidden");
+            document.getElementById("view-quiz").classList.add("hidden");
+            document.getElementById("view-welcome").classList.remove("hidden");
+            document.getElementById("start-form").reset();
+            showToast("ล้างสถานะการล็อกเรียบร้อยแล้ว สามารถทดสอบทำข้อสอบใหม่ได้ทันที");
+        }
+    </script>
+
+</body></html>
